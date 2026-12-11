@@ -10,7 +10,7 @@ object DataFrameExt {
    * Aligns the nullability of the columns in the original schema to match the target schema.
    * Target fields missing from the original schema are filled with typed nulls (non-nullable ones are rejected).
    * Null parent structs stay null; array/map value nullability follows `containsNull` / `valueContainsNull`.
-   * Data types are not cast.
+   * Source fields absent from the target are dropped. Data types are not cast: mismatched types are rejected.
    */
   private def alignSchemaNullability(
       originalSchema: StructType,
@@ -37,7 +37,9 @@ object DataFrameExt {
         case (s: MapType, t: MapType) =>
           val keysAligned = alignMapKeys(value, s.keyType, t.keyType, path)
           alignMapValues(keysAligned, s, t, path)
-        case _ => value
+        case (s, t) if s == t => value
+        case (s, t) =>
+          throw new IllegalArgumentException(s"Field `$path` has type ${s.simpleString}, expected ${t.simpleString}")
       }
       withNullability(aligned, sourceNullable, targetNullable)
     }
