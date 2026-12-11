@@ -1069,6 +1069,20 @@ object DataFrameExtTests extends TestSuite with DataFrameComparer with ColumnCom
 
         assert(e.getMessage == "Non-nullable field `n.name` is missing from the original schema")
       }
+
+      "reject mismatched data types" - {
+        val schema         = StructType(Seq(StructField("n", StructType(Seq(StructField("a", StringType))))))
+        val expectedSchema = StructType(Seq(StructField("n", StructType(Seq(StructField("a", IntegerType))))))
+        val data           = Seq(Row(Row("x")))
+
+        val df = spark.createDataFrame(spark.sparkContext.parallelize(data), schema)
+
+        val e = intercept[IllegalArgumentException] {
+          df.toSchemaWithNullabilityAligned(expectedSchema)
+        }
+
+        assert(e.getMessage == "Field `n.a` has type string, expected int")
+      }
     }
   }
 }
