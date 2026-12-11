@@ -1,13 +1,14 @@
 package org.apache.spark.sql
 
 import org.apache.spark.sql.BebeFunctions.{assertNotNull, knownNotNull, knownNullable}
-import org.apache.spark.sql.functions.{col, struct, transform, when}
+import org.apache.spark.sql.functions.{col, lit, struct, transform, when}
 import org.apache.spark.sql.types.{ArrayType, DataType, StructField, StructType}
 
 object DataFrameExt {
 
   /**
    * Aligns the nullability of the columns in the original schema to match the target schema.
+   * Target fields missing from the original schema are filled with typed nulls (non-nullable ones are rejected).
    * Null parent structs stay null; array element nullability follows `containsNull`.
    * Data types are not cast.
    */
@@ -16,22 +17,23 @@ object DataFrameExt {
       targetSchema: StructType,
       alignNotNullToNullable: Boolean
   ): Seq[Column] = {
-    def alignField(source: Option[StructField], target: StructField, value: Column): Column = {
+    def alignField(source: Option[StructField], target: StructField, value: Column, path: String): Column = {
       val aligned = source match {
-        case Some(sf) => alignValue(value, sf.dataType, target.dataType, sf.nullable, target.nullable)
-        case None     => value
+        case Some(sf)                => alignValue(value, sf.dataType, target.dataType, sf.nullable, target.nullable, path)
+        case None if target.nullable => lit(null).cast(target.dataType)
+        case None                    => throw new IllegalArgumentException(s"Non-nullable field `$path` is missing from the original schema")
       }
       aligned.as(target.name)
     }
 
-    def alignValue(value: Column, source: DataType, target: DataType, sourceNullable: Boolean, targetNullable: Boolean): Column = {
+    def alignValue(value: Column, source: DataType, target: DataType, sourceNullable: Boolean, targetNullable: Boolean, path: String): Column = {
       val aligned = (source, target) match {
         case (s: StructType, t: StructType) =>
-          val children = t.map(tf => alignField(s.find(_.name == tf.name), tf, value.getField(tf.name)))
+          val children = t.map(tf => alignField(s.find(_.name == tf.name), tf, value.getField(tf.name), s"$path.${tf.name}"))
           val fields   = struct(children: _*)
           if (sourceNullable) when(value.isNotNull, fields) else fields
         case (ArrayType(se, sContainsNull), ArrayType(te, tContainsNull)) =>
-          transform(value, e => alignValue(e, se, te, sContainsNull, tContainsNull))
+          transform(value, e => alignValue(e, se, te, sContainsNull, tContainsNull, s"$path[]"))
         case _ => value
       }
       withNullability(aligned, sourceNullable, targetNullable)
@@ -47,7 +49,7 @@ object DataFrameExt {
       }
 
     targetSchema.map { tf =>
-      alignField(originalSchema.find(_.name == tf.name), tf, col(tf.name))
+      alignField(originalSchema.find(_.name == tf.name), tf, col(tf.name), tf.name)
     }
   }
 
